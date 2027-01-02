@@ -19,6 +19,10 @@ use std::collections::VecDeque;
 use std::ops::Range;
 use std::sync::Arc;
 
+/// How long a layer that reads experts from the SSD holds the clock of the card (`VkContext::hold_clock`): the card waits for
+/// the CPU and the SSD in every such layer, and a slow SSD takes most of a second for the experts of one layer.
+pub(crate) const HOLD_CLOCK: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// Prompt batches from this size on read whole layers, one ahead of the GPU; smaller ones only the experts they use.
 const WHOLE_LAYER_ROWS: u32 = 512;
 
@@ -351,6 +355,7 @@ impl DiskIo {
         count: u32,
         slices: &[u64],
     ) -> Result<(), EngineError> {
+        rec.hold_clock(HOLD_CLOCK);
         let words = 1 + 2 * count as usize;
         rec.copy_to_host(misses, 0, &self.back, 0, words as u64 * 4);
         rec.flush().map_err(be)?;
@@ -420,6 +425,7 @@ impl DiskIo {
         dst: &[&Buffer],
         slices: &[u64],
     ) -> Result<(), EngineError> {
+        rec.hold_clock(HOLD_CLOCK);
         rec.copy_to_host(list, 0, &self.back, 0, n_expert as u64 * 4);
         rec.flush().map_err(be)?;
         let rows = self.words(n_expert);

@@ -891,10 +891,10 @@ impl VkContext {
                 None
             };
             let mut qci = vec![vk::DeviceQueueCreateInfo::default().queue_family_index(qf).queue_priorities(&prio)];
-            // On by default where it was measured: AMD's Windows driver.
+            // On by default where it was measured: AMD cards, on Windows and with Mesa's driver on Linux.
             let keep_clock = match std::env::var("OCAK_VK_KEEP_CLOCK") {
                 Ok(v) => v != "0",
-                Err(_) => vendor_id == 0x1002 && cfg!(windows),
+                Err(_) => vendor_id == 0x1002,
             };
             let spare = copy_family
                 .is_some_and(|cf| keep_clock && instance.get_physical_device_queue_family_properties(phys)[cf as usize].queue_count > 1);

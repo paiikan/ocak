@@ -5781,9 +5781,7 @@ impl Qwen4VkExec {
         multi: bool,
         prefetcher: &mut Option<crate::disk_expert_store::PrefillPrefetcher>,
     ) -> Result<ocak_vk::Recorder<'a>, EngineError> {
-        // The card waits for the CPU and the SSD in every such layer, and would lower its clock. A slow SSD takes most of a
-        // second for the experts of one layer.
-        ctx.hold_clock(std::time::Duration::from_secs(1));
+        ctx.hold_clock(crate::expert_disk::HOLD_CLOCK);
         let (n_exp, n_used) = self.cpu.n_expert_used();
         let (n, _, _, _, _, _) = self.cpu.dims();
         let (n_exp, n_used, ne) = (n_exp as u32, n_used as u32, n as u32);

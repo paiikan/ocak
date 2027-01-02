@@ -2766,6 +2766,7 @@ impl NemoChonkVkExec {
                             d_slice,
                             cache,
                         } if bt >= STREAM_MIN_BT => {
+                            self.ctx.hold_clock(crate::expert_disk::HOLD_CLOCK);
                             // Long prefill (`bt >= 64`): per-tensor double-buffered async NVMe prefetcher (`NO_BUFFERING`)
                             // + sub-batching at `MAX_MOE_BT` (1024) so `pb = 2048/4096` reads each MoE weight tensor ONCE
                             // from NVMe, plus zero-I/O L2 pre-warming from prompt expert counts.
@@ -3583,6 +3584,7 @@ impl NemoChonkVkExec {
                             d_slice,
                             cache,
                         } => {
+                            self.ctx.hold_clock(crate::expert_disk::HOLD_CLOCK);
                             // Phase C (decode & short prompts `bt < STREAM_MIN_BT`):
                             // Mixer + Shared Expert are ALREADY running asynchronously on the GPU via `rec.split()`.
                             // Resolve L1 on the CPU (LFU-LRU, 0 GPU dispatch), fetch L2/L3 misses from NVMe in parallel

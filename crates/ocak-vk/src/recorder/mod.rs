@@ -345,6 +345,11 @@ impl<'a> Recorder<'a> {
         Ok(())
     }
 
+    /// `VkContext::hold_clock`, while this recorder is open.
+    pub fn hold_clock(&self, time: std::time::Duration) {
+        self.ctx.hold_clock(time);
+    }
+
     /// `split`, then waits for the GPU: everything recorded so far has run, and its results can be read.
     pub fn flush(&mut self) -> Result<(), VkError> {
         if !self.can_split() {

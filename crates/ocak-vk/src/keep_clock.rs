@@ -1,6 +1,6 @@
-//! Keeps the GPU at work while the main queue waits for the CPU or the disk. AMD's Windows driver lowers the clock of a card
-//! whose work comes in short pieces (an RX 6900 XT: 2400 -> 500 MHz while every layer waits for the SSD), and then every piece
-//! takes longer. One workgroup of a small copy on a compute queue of its own is enough to hold it.
+//! Keeps the GPU at work while the main queue waits for the CPU or the disk. AMD cards lower their clock when the work comes in
+//! short pieces (every layer waits for the SSD: an RX 6900 XT on Windows 2400 -> 500 MHz, an RX 6700 XT on Linux about the
+//! same), and then every piece takes longer. One workgroup of a small copy on a compute queue of its own is enough to hold it.
 
 use crate::*;
 use ash::vk;

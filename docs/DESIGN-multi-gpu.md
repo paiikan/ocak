@@ -45,7 +45,8 @@ Sharing memory directly between cards could come later; it saves little for repl
 | 23 ms | 23.4 ms | 26.4 to 27.4 ms (+13 to 17 %) | 26.0 ms (+11 %) |
 
   With pauses three times as long as the work, the tiny jobs did not help reliably. They also cost power. So: keep-awake
-  jobs only during a reply, and testers measure with and without. Not built yet.
+  jobs only during a reply, and testers measure with and without. Not built for several
+  cards yet; `VkContext::hold_clock` does it for one card that waits for the SSD.
 
 ## Structure
 
