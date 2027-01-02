@@ -107,7 +107,7 @@ ctx-size = 65536   ; 0: the context the model was trained with
 
 ### Draft models per model
 
-For dense models that spill to host memory, a small same-family model can speed up decoding
+For dense models, a much smaller one of the same family can speed up decoding
 (speculative decoding; output is unchanged, see `OCAK_DRAFT_MODEL` below for when it pays off).
 Set it per model in the preset file instead of for the whole server:
 
@@ -250,7 +250,7 @@ With `OCAK_KV_CACHE_FILE` a conversation goes on after a restart without reading
 | `OCAK_DFLASH_GTT` | Set to `1` to keep all DFlash weights in host memory. By default each weight goes to VRAM as long as 512 MiB stay free, and the rest to host memory. |
 | `OCAK_DSPARK_CONF_THRESH` | With a DSpark drafter: end a draft where its confidence head falls below this value (0 to 1, default `0`: never). |
 | `OCAK_NEUTRINO_DRAFTS=N` | Most tokens that Neutrino-2's draft head proposes per step (1-7, default 3). Those it is not sure enough of are not checked. 4 helps with reasoning, 3 with everything else. |
-| `OCAK_DRAFT_MODEL=PATH` | A small GGUF of the same family that drafts for a dense model (`gemma-3-1b-it` for `gemma-3-27b-it`). The text stays the same. Worth it for models that do not fit in VRAM (Gemma 3 27B on a 12 GB card: 2.9 to 4.5 tok/s), not for those that fit, nor for MoE models. Per model: [`draft-model`](#draft-models-per-model). |
+| `OCAK_DRAFT_MODEL=PATH` | A small GGUF of the same family that drafts for a dense model (`gemma-3-1b-it` for `gemma-3-27b-it`). The text stays the same. Worth it for models that do not fit in VRAM (Gemma 3 27B on a 12 GB card: 2.9 to 4.5 tok/s), and often for those that fit, when the draft model is much smaller (Qwen3-14B with Qwen3-0.6B: code 46 to 101 tok/s, a story no change, a long document 38 to 32). Not for MoE models. Per model: [`draft-model`](#draft-models-per-model). |
 | `OCAK_DRAFT_TOKENS=N` | Tokens drafted per step with a draft model (1-12, default 5). |
 
 ### Conversations and concurrent requests

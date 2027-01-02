@@ -135,7 +135,7 @@ rolled back.
 
 Models with a sibling DFlash / DFlash-2 block-diffusion drafter (`dflash-*.gguf` for Muse Glimmer 1.5 30B,
 `LFM3-1.7B-DFlash2-*.gguf` for LFM3 1.7B) or a DSpark one (`<model>-DSpark*.gguf`, MiniCPM5 15B) use lossless greedy verification and exact rejection sampling at
-`temperature > 0`, and dense models that spill to host memory can also use a small same-family draft model
+`temperature > 0`, and dense models can also use a small same-family draft model
 (`OCAK_DRAFT_MODEL`). On LFM3 the verify also keeps the short-conv state after every token for the rollback, and drafts
 are short (7 tokens, ended early where the drafter is unsure): its plain steps are so fast that verifying unlikely
 tokens costs more than it saves.
