@@ -4,6 +4,7 @@
 use crate::config::{BothWays, ModelConfig};
 use crate::engine::{kv_budget_margin, plan_memory, BackendKind, MemPlan};
 use crate::exec::{EngineError, Executor, Out, SlotStep};
+use crate::expert_cache::DiskMode;
 use crate::fit::{DenseLayout, FitReport, FreeMem, Verdict};
 use crate::qwen4_vk::Qwen4VkExec;
 use crate::vk_exec::{ImageRows, Verified, VkExec};
@@ -165,7 +166,8 @@ pub(crate) fn assess_cards(g: &GgufFile, ctx: usize, free: FreeMem, mut one: Fit
         shared: false,
         ..free
     };
-    let mut wide = crate::fit::assess(g, BackendKind::Vulkan, ctx, all)?;
+    // Experts are read from the file only with all layers on one card.
+    let mut wide = crate::fit::assess_with(g, BackendKind::Vulkan, ctx, all, DiskMode::Off)?;
     if cards.listed {
         wide.notes
             .push(format!("divided over the {} GPUs of --gpus (experimental)", cards.mem.len()));
@@ -1539,6 +1541,34 @@ mod tests {
         assert!(!hint(&with(1, false), ""));
         assert_eq!(with(11, false).verdict, Verdict::LayersInHost);
         assert_eq!(with(11, true).verdict, Verdict::Fits);
+    }
+
+    /// Several cards never read experts from the file (`VkExec`: only with all layers on one card).
+    #[test]
+    fn no_experts_on_disk_with_several_cards() {
+        let gib = |n: u64| n << 30;
+        let g = crate::fit::tests::moe_header(60);
+        let free = FreeMem {
+            vram: Some(gib(12)),
+            vram_total: Some(gib(12)),
+            host: Some(gib(28)),
+            host_total: Some(gib(32)),
+            ..Default::default()
+        };
+        let with = |listed: bool| {
+            let cards = Cards {
+                mem: vec![(gib(12), 512 << 20), (gib(8), 512 << 20)],
+                largest_card: gib(12),
+                listed,
+            };
+            let one = crate::fit::assess_with(&g, BackendKind::Vulkan, 4096, free, DiskMode::Unset).unwrap();
+            assert_eq!(one.verdict, Verdict::ExpertsOnDisk);
+            assess_cards(&g, 4096, free, one, &cards).unwrap()
+        };
+        assert_eq!(with(true).verdict, Verdict::TooBig);
+        let hint = with(false);
+        assert_eq!(hint.verdict, Verdict::ExpertsOnDisk);
+        assert!(!hint.notes.iter().any(|n| n.contains("--gpus")), "{:?}", hint.notes);
     }
 
     fn card(free_gib: f64, rate: f64) -> Card {

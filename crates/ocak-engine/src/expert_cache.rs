@@ -136,6 +136,39 @@ pub fn plan(
     (r, slots)
 }
 
+/// When to read experts from the model file (`expert_disk`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum DiskMode {
+    Off,
+    /// Not set: only when they are larger than the whole RAM, which could not work otherwise.
+    Unset,
+    /// When they do not fit in the host memory that is free.
+    Auto,
+    Force,
+}
+
+impl DiskMode {
+    pub(crate) fn from_env() -> Self {
+        match std::env::var("OCAK_EXPERT_DISK_CACHE").as_deref() {
+            Ok("auto") => Self::Auto,
+            Ok("1" | "on" | "true" | "force") => Self::Force,
+            Ok(_) => Self::Off,
+            Err(_) => Self::Unset,
+        }
+    }
+
+    /// `needed`: the experts for host memory, `free`: what is free there with some left for others, `ram`: all of the RAM
+    /// (0 if unknown).
+    pub(crate) fn wants(self, needed: u64, free: u64, ram: u64) -> bool {
+        match self {
+            Self::Off => false,
+            Self::Unset => ram > 0 && needed > ram,
+            Self::Auto => needed > free,
+            Self::Force => true,
+        }
+    }
+}
+
 /// Host memory that has to be left free next to the experts of a draft head.
 pub const HEAD_HOST_MARGIN: u64 = 1 << 30;
 

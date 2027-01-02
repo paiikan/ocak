@@ -11,7 +11,7 @@
 
 use crate::disk_expert_store::{DiskExpertStore, PrefillPrefetcher, RamBudgetPolicy, StrippedExpertManifest};
 use crate::exec::EngineError;
-use crate::expert_cache::{ExpertCache, MAX_IDS, MAX_SLOTS};
+use crate::expert_cache::{DiskMode, ExpertCache, MAX_IDS, MAX_SLOTS};
 use crate::vk_exec::{PREFILL_BATCH_DISK, PREFILL_BATCH_MOE};
 use ocak_gguf::GgufFile;
 use ocak_vk::{Buffer, Recorder, SharedBuffer, VkContext};
@@ -25,39 +25,6 @@ pub(crate) const HOLD_CLOCK: std::time::Duration = std::time::Duration::from_sec
 
 /// Prompt batches from this size on read whole layers, one ahead of the GPU; smaller ones only the experts they use.
 const WHOLE_LAYER_ROWS: u32 = 512;
-
-/// When to read experts from the file.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) enum DiskMode {
-    Off,
-    /// Not set: only when they are larger than the whole RAM, which could not work otherwise.
-    Unset,
-    /// When they do not fit in the host memory that is free.
-    Auto,
-    Force,
-}
-
-impl DiskMode {
-    pub(crate) fn from_env() -> Self {
-        match std::env::var("OCAK_EXPERT_DISK_CACHE").as_deref() {
-            Ok("auto") => Self::Auto,
-            Ok("1" | "on" | "true" | "force") => Self::Force,
-            Ok(_) => Self::Off,
-            Err(_) => Self::Unset,
-        }
-    }
-
-    /// `needed`: the experts for host memory, `free`: what is free there with some left for others, `ram`: all of the RAM
-    /// (0 if unknown).
-    pub(crate) fn wants(self, needed: u64, free: u64, ram: u64) -> bool {
-        match self {
-            Self::Off => false,
-            Self::Unset => ram > 0 && needed > ram,
-            Self::Auto => needed > free,
-            Self::Force => true,
-        }
-    }
-}
 
 /// How many of `n_layers` layers stay in VRAM and how many experts the others cache, in the room of `resident_now` layers.
 /// Reading an expert costs far more than copying it from host memory, so the caches get as much as they can use. None if

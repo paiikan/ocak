@@ -75,7 +75,7 @@ fn verdict_line(r: &FitReport) -> String {
             "larger than free VRAM: the last layers run from system RAM (much slower; a smaller quant or model fits better)".into()
         }
         Verdict::Cpu => "runs on the CPU from system RAM".into(),
-        Verdict::ExpertsOnDisk => "larger than VRAM and RAM together: runs with the experts read from disk (slow)".into(),
+        Verdict::ExpertsOnDisk => "runs with the experts that are not in VRAM read from disk (slow)".into(),
         Verdict::TooBig => "too big for this machine: it exceeds VRAM and system RAM together".into(),
     }
 }

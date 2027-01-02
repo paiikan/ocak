@@ -12,8 +12,8 @@ use ocak_gguf::{GgufFile, TensorInfo};
 use ocak_vk::{Buffer, VkContext};
 
 use crate::exec::{EngineError, Executor, Out, SlotStep};
-use crate::expert_cache::{ExpertCache, MAX_IDS, MAX_SLOTS};
-use crate::expert_disk::{DiskIo, DiskMode};
+use crate::expert_cache::{DiskMode, ExpertCache, MAX_IDS, MAX_SLOTS};
+use crate::expert_disk::DiskIo;
 use crate::nemochonk_vk::{cpu_latent_experts, upload_experts, upload_f32, upload_weight, WeightBuf};
 use crate::nemotron_h_exec::{routed_experts, NemotronHCfg, NhKind};
 use crate::seq_store::{RowSeq, SeqShape, SeqStore, PAGE_TOKENS, SLOT_CAP0};

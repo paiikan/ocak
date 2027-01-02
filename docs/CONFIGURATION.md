@@ -301,7 +301,7 @@ Docker or systemd is respected.
 
 | Variable | Meaning |
 | :--- | :--- |
-| `OCAK_EXPERT_DISK_CACHE=0\|auto\|1` | Read experts from the SSD while the model runs: `0` never, `auto` when they do not fit in memory, `1` always. What happens without it depends on the model, see above. |
+| `OCAK_EXPERT_DISK_CACHE=0\|auto\|1` | Read experts from the SSD while the model runs: `0` never, `auto` when they do not fit in memory, `1` always. What happens without it depends on the model, see above. For the models of the generic executor, `ocak assess` and the estimates of the Web UI follow it too. |
 | `OCAK_EXPERT_RAM_MB=auto\|N` | RAM in MiB for recently used experts. `auto` (default) grows from `OCAK_EXPERT_RAM_MIN_MB` (256) to `OCAK_EXPERT_RAM_MAX_MB` (3072; without it, models other than Qwen4 and NemoChonk may use all free RAM) while `OCAK_EXPERT_RAM_RESERVE_MB` (3072) stays free, and shrinks when RAM gets short. `N` is a fixed limit, `0` none. |
 | `OCAK_EXPERT_VRAM_RESERVE_MB=N` | Free VRAM in MiB to keep (default 384). When other programs take it, the expert cache shrinks, and it grows again later. `OCAK_EXPERT_VRAM_ADAPT=0`: fixed size. |
 | `OCAK_EXPERT_SIDECAR=auto\|1\|0\|build\|rebuild` | Use a second file, `<model>.ocak-exp`, in which each expert can be read in one piece. `auto` (default) uses it if it is there, `build` and `rebuild` make it, `0` ignores it. See [Experts in a file of their own](#experts-in-a-file-of-their-own). `OCAK_EXPERT_SIDECAR_PREFILL=1`: also read prompts in half layers when the full GGUF is kept. |
