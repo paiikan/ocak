@@ -592,7 +592,7 @@ pub(crate) fn assess_with(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::path::PathBuf;
 
@@ -697,7 +697,7 @@ mod tests {
                 ("attn_output", vec![2048, 2048]),
                 ("ffn_norm", vec![2048]),
                 ("ffn_gate_inp", vec![2048, 128]),
-                // Together 2^28 values of 4 bytes.
+                // Together about 2^28 values of 4 bytes.
                 ("ffn_gate_exps", vec![2048, 341, 128]),
                 ("ffn_up_exps", vec![2048, 341, 128]),
                 ("ffn_down_exps", vec![341, 2048, 128]),
