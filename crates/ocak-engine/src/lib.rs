@@ -78,6 +78,7 @@ pub mod vision_minicpm_vk;
 pub mod vision_muse;
 #[cfg(feature = "vulkan")]
 pub mod vision_muse_vk;
+pub mod vision_pixtral;
 pub mod vision_qwen25;
 #[cfg(feature = "vulkan")]
 pub mod vision_qwen25_vk;

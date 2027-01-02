@@ -564,6 +564,8 @@ pub enum VisionEncoder {
     Qwen25Cpu(Box<crate::vision_qwen25::Qwen25VisionEncoder>),
     #[cfg(feature = "vulkan")]
     Qwen25Vk(Box<crate::vision_qwen25_vk::Qwen25VkEncoder>),
+    /// On the CPU with any backend: there is no Vulkan version yet.
+    PixtralCpu(Box<crate::vision_pixtral::PixtralVisionEncoder>),
 }
 
 /// A picture ready for `VisionEncoder::encode_picture`.
@@ -701,6 +703,10 @@ impl VisionEncoder {
             let e = crate::vision_qwen25::Qwen25VisionEncoder::load(mmproj_path)?;
             return Ok(Self::Qwen25Cpu(Box::new(e)));
         }
+        if probe.as_ref().is_some_and(crate::vision_pixtral::PixtralVisionEncoder::is_pixtral) {
+            let e = crate::vision_pixtral::PixtralVisionEncoder::load(mmproj_path)?;
+            return Ok(Self::PixtralCpu(Box::new(e)));
+        }
         let is_gemma = probe.is_some_and(|g| crate::vision_gemma::GemmaVisionEncoder::kind_of(&g).is_some());
         if is_gemma {
             #[cfg(feature = "vulkan")]
@@ -745,6 +751,7 @@ impl VisionEncoder {
             Self::Qwen25Cpu(e) => e.encode(chw, h, w),
             #[cfg(feature = "vulkan")]
             Self::Qwen25Vk(e) => or_on_cpu("vision", e.encode(chw, h, w), || e.cpu().encode(chw, h, w)),
+            Self::PixtralCpu(e) => e.encode(chw, h, w),
         }
     }
 
@@ -764,13 +771,14 @@ impl VisionEncoder {
             Self::Qwen25Cpu(e) => e.preprocess(rgb, w, h, max_tokens),
             #[cfg(feature = "vulkan")]
             Self::Qwen25Vk(e) => e.cpu().preprocess(rgb, w, h, max_tokens),
+            Self::PixtralCpu(e) => e.preprocess(rgb, w, h, max_tokens),
             _ => preprocess(rgb, w, h, max_tokens),
         }
     }
 
     pub fn backend_name(&self) -> &'static str {
         match self {
-            Self::Cpu(_) | Self::GemmaCpu(_) | Self::MuseCpu(_) | Self::MiniCpmCpu(_) | Self::Qwen25Cpu(_) => "cpu",
+            Self::Cpu(_) | Self::GemmaCpu(_) | Self::MuseCpu(_) | Self::MiniCpmCpu(_) | Self::Qwen25Cpu(_) | Self::PixtralCpu(_) => "cpu",
             #[cfg(feature = "vulkan")]
             Self::Vk(_) | Self::GemmaVk(_) | Self::MuseVk(_) | Self::MiniCpmVk(_) | Self::Qwen25Vk(_) => "vulkan",
         }
