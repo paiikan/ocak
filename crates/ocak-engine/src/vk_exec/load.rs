@@ -1,7 +1,8 @@
 //! Loading: weights to the GPU, and the choices made for the device.
 
 use super::*;
-use crate::expert_disk::{self, DiskIo, DiskMode};
+use crate::expert_cache::DiskMode;
+use crate::expert_disk::{self, DiskIo};
 
 /// Prefill batch, at most `most`, of a model whose batch buffers take `row_bytes` per token, with `free` bytes of VRAM left.
 /// `ring_chunk`: sliding-window layers keep a ring of pages, which has room for the window and this many tokens; a larger

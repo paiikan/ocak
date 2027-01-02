@@ -3,6 +3,7 @@
 
 use crate::config::ModelConfig;
 use crate::engine::{effective_backend, load_free_vram, plan_memory, BackendKind};
+use crate::expert_cache::DiskMode;
 use crate::EngineError;
 use ocak_gguf::{GgufFile, TensorInfo};
 use serde::Serialize;
@@ -249,7 +250,8 @@ pub enum Verdict {
     LayersInHost,
     /// Runs on the CPU from system RAM.
     Cpu,
-    /// The routed experts exceed the RAM too: they are read from the model file while it runs (slow, but it works).
+    /// The routed experts are read from the model file while it runs (slow, but it works): they exceed the RAM too, or
+    /// `OCAK_EXPERT_DISK_CACHE` asks for it.
     ExpertsOnDisk,
     /// The part outside VRAM exceeds system RAM as well: a load fails, or (CPU) pages weights from disk all the time.
     TooBig,
@@ -398,6 +400,17 @@ impl Gpus {
 
 /// Fit of `g` on `backend` with a `req_ctx`-token context and `free` memory.
 pub fn assess(g: &GgufFile, backend: BackendKind, req_ctx: usize, free: FreeMem) -> Result<FitReport, EngineError> {
+    assess_with(g, backend, req_ctx, free, DiskMode::from_env())
+}
+
+/// `assess` for a given `OCAK_EXPERT_DISK_CACHE`.
+pub(crate) fn assess_with(
+    g: &GgufFile,
+    backend: BackendKind,
+    req_ctx: usize,
+    free: FreeMem,
+    disk: DiskMode,
+) -> Result<FitReport, EngineError> {
     let cfg = ModelConfig::from_gguf(g)?;
     let backend = effective_backend(g, &cfg, backend, false);
     let gpu = !matches!(backend, BackendKind::CpuAvx2);
@@ -461,13 +474,22 @@ pub fn assess(g: &GgufFile, backend: BackendKind, req_ctx: usize, free: FreeMem)
     };
     let uma_over = gpu && free.uma && host.is_some_and(|h| uma_total_bytes > h);
     let over = uma_over || room.is_some_and(|r| host_bytes > r);
-    // `expert_disk`: a model with experts larger than RAM (or exceeding unified RAM on an APU) reads them from the
-    // file, if each layer can keep the experts of one token in its cache.
-    let on_disk = over
+    // `expert_disk`, under the conditions of `VkExec`: on an APU when the model exceeds the unified RAM, on a card when
+    // `DiskMode` wants it. Each layer must be able to keep the experts of one token in its cache.
+    #[cfg(feature = "vulkan")]
+    let reserve = crate::gpu_mem::host_reserve(1536);
+    #[cfg(not(feature = "vulkan"))]
+    let reserve = 0;
+    let disk_wanted = if free.uma {
+        uma_over && disk != DiskMode::Off
+    } else {
+        let left = room.map_or(u64::MAX, |r| r.saturating_sub(reserve));
+        plan.n_cpu_moe > 0 && disk.wants(host_bytes, left, free.host_total.unwrap_or(0))
+    };
+    let on_disk = disk_wanted
         && pinned
         && matches!(backend, BackendKind::Vulkan)
         && cfg.canvas.is_none()
-        && (uma_over || free.host_total.is_some_and(|r| host_bytes > r))
         && cfg.moe.is_some_and(|m| {
             let in_vram = moe.saturating_sub(plan.n_cpu_moe) * m.n_expert;
             moe > 0 && in_vram.saturating_sub(m.n_expert / 2) >= moe * m.n_used
@@ -639,6 +661,135 @@ mod tests {
         assert_eq!(kv_budget_margin(Some(half_gb), false, true, false), 512u64 << 20);
         assert_eq!(kv_budget_margin(Some(half_gb), false, false, false), 768u64 << 20);
         assert_eq!(kv_budget_margin(None, true, false, false), 768u64 << 20);
+    }
+
+    /// The header of a Qwen3-MoE model with `layers` layers of 1 GiB of experts each.
+    #[cfg(feature = "vulkan")]
+    pub(crate) fn moe_header(layers: u32) -> GgufFile {
+        fn string(b: &mut Vec<u8>, s: &str) {
+            b.extend((s.len() as u64).to_le_bytes());
+            b.extend(s.as_bytes());
+        }
+        let ints = [
+            ("block_count", layers),
+            ("context_length", 4096),
+            ("embedding_length", 2048),
+            ("feed_forward_length", 2048),
+            ("expert_feed_forward_length", 1024),
+            ("attention.head_count", 16),
+            ("attention.head_count_kv", 4),
+            ("attention.key_length", 128),
+            ("attention.value_length", 128),
+            ("expert_count", 128),
+            ("expert_used_count", 8),
+        ];
+        let mut tensors: Vec<(String, Vec<u64>)> = vec![
+            ("token_embd.weight".into(), vec![2048, 1024]),
+            ("output_norm.weight".into(), vec![2048]),
+            ("output.weight".into(), vec![2048, 1024]),
+        ];
+        for i in 0..layers {
+            for (name, ne) in [
+                ("attn_norm", vec![2048]),
+                ("attn_q", vec![2048, 2048]),
+                ("attn_k", vec![2048, 512]),
+                ("attn_v", vec![2048, 512]),
+                ("attn_output", vec![2048, 2048]),
+                ("ffn_norm", vec![2048]),
+                ("ffn_gate_inp", vec![2048, 128]),
+                // Together 2^28 values of 4 bytes.
+                ("ffn_gate_exps", vec![2048, 341, 128]),
+                ("ffn_up_exps", vec![2048, 341, 128]),
+                ("ffn_down_exps", vec![341, 2048, 128]),
+            ] {
+                tensors.push((format!("blk.{i}.{name}.weight"), ne));
+            }
+        }
+        let mut b = b"GGUF".to_vec();
+        b.extend(3u32.to_le_bytes());
+        b.extend((tensors.len() as u64).to_le_bytes());
+        b.extend((ints.len() as u64 + 2).to_le_bytes());
+        string(&mut b, "general.architecture");
+        b.extend(8u32.to_le_bytes());
+        string(&mut b, "qwen3moe");
+        string(&mut b, "qwen3moe.attention.layer_norm_rms_epsilon");
+        b.extend(6u32.to_le_bytes());
+        b.extend(1e-6f32.to_le_bytes());
+        for (k, v) in ints {
+            string(&mut b, &format!("qwen3moe.{k}"));
+            b.extend(4u32.to_le_bytes());
+            b.extend(v.to_le_bytes());
+        }
+        let mut at = 0u64;
+        for (name, ne) in &tensors {
+            string(&mut b, name);
+            b.extend((ne.len() as u32).to_le_bytes());
+            ne.iter().for_each(|d| b.extend(d.to_le_bytes()));
+            b.extend(0u32.to_le_bytes()); // F32
+            b.extend(at.to_le_bytes());
+            at += (ne.iter().product::<u64>() * 4).next_multiple_of(32);
+        }
+        b.resize(b.len().next_multiple_of(32), 0);
+        let len = b.len() as u64 + at;
+        GgufFile::from_headers(vec![ocak_gguf::read_header("moe.gguf", len, &mut b.as_slice()).unwrap()]).unwrap()
+    }
+
+    /// The verdict follows `OCAK_EXPERT_DISK_CACHE` like the loader: a card with 12 GiB, 32 GiB of RAM.
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn experts_on_disk_only_when_the_loader_reads_them_there() {
+        use DiskMode::{Auto, Force, Off, Unset};
+        use Verdict::{ExpertsOnDisk, Fits, FitsExpertsInHost, TooBig};
+        let gib = |x: f64| (x * (1u64 << 30) as f64) as u64;
+        let verdict = |layers: u32, mem: FreeMem, disk| {
+            let r = assess_with(&moe_header(layers), BackendKind::Vulkan, 4096, mem, disk).unwrap();
+            let in_ram = (r.file_bytes - r.vram_weight_bytes) as f64 / gib(1.0) as f64;
+            eprintln!("{layers} layers, {disk:?}: {in_ram:.1} GiB outside VRAM, {:?}", r.verdict);
+            r.verdict
+        };
+        let card = |host: f64| FreeMem {
+            vram: Some(gib(12.0)),
+            vram_total: Some(gib(12.0)),
+            host: Some(gib(host)),
+            host_total: Some(gib(32.0)),
+            ..Default::default()
+        };
+        let apu = FreeMem {
+            uma: true,
+            shared: true,
+            ..card(28.0)
+        };
+        for (what, layers, mem, expect) in [
+            (
+                "larger than the RAM",
+                60,
+                card(28.0),
+                [TooBig, ExpertsOnDisk, ExpertsOnDisk, ExpertsOnDisk],
+            ),
+            (
+                "larger than the free RAM",
+                30,
+                card(12.0),
+                [TooBig, TooBig, ExpertsOnDisk, ExpertsOnDisk],
+            ),
+            (
+                "fits in the free RAM",
+                24,
+                card(28.0),
+                [FitsExpertsInHost, FitsExpertsInHost, FitsExpertsInHost, ExpertsOnDisk],
+            ),
+            ("fits in VRAM", 6, card(28.0), [Fits; 4]),
+            ("integrated GPU", 40, apu, [TooBig, ExpertsOnDisk, ExpertsOnDisk, ExpertsOnDisk]),
+        ] {
+            let got = [Off, Unset, Auto, Force].map(|disk| verdict(layers, mem, disk));
+            assert_eq!(got, expect, "{what}");
+        }
+        // The loader leaves 1.5 GiB of the free RAM to others before it puts experts there.
+        let r = assess_with(&moe_header(24), BackendKind::Vulkan, 4096, card(28.0), Off).unwrap();
+        let outside = (r.file_bytes - r.vram_weight_bytes) as f64 / gib(1.0) as f64;
+        assert_eq!(verdict(24, card(outside + 1.0), Auto), ExpertsOnDisk);
+        assert_eq!(verdict(24, card(outside + 1.0), Off), FitsExpertsInHost);
+        assert_eq!(verdict(24, card(outside + 2.0), Auto), FitsExpertsInHost);
     }
 
     #[test]
