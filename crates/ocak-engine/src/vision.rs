@@ -580,7 +580,15 @@ impl VisionEncoder {
     pub fn knows_type(ty: &str) -> bool {
         matches!(
             ty,
-            "qwen3vl_merger" | "qwen2.5vl_merger" | "gemma3" | "gemma4v" | "gemma4uv" | "muse-glimmer" | "muse-glimmer-1.5" | "inkling2v"
+            "qwen3vl_merger"
+                | "qwen2.5vl_merger"
+                | "gemma3"
+                | "gemma4v"
+                | "gemma4uv"
+                | "muse-glimmer"
+                | "muse-glimmer-1.5"
+                | "inkling2v"
+                | "pixtral"
         ) || crate::vision_minicpm::MiniCpmVisionEncoder::is_type(Some(ty))
     }
 

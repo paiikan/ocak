@@ -11,6 +11,7 @@ pub(crate) fn image_marker(arch: &str) -> &'static str {
         "gemma4" => "<|image><|image|><image|>",
         "gemma3" => "<start_of_image><unused0><end_of_image>",
         "muse-glimmer" => "<|image_start|><|patch|><|image_end|>",
+        "nemochonk" => "[IMG][IMG_END]",
         _ => "<|vision_start|><|image_pad|><|vision_end|>",
     }
 }
@@ -46,6 +47,17 @@ pub(crate) fn splice_markers(prompt: &str, arch: &str) -> String {
     }
     if arch == MINICPM {
         return splice_minicpm_media(prompt);
+    }
+    if arch == "nemochonk" {
+        // The template puts a blank line between messages of one turn, but not beside an image, which it sees as text here.
+        let (before, after) = (
+            format!("{LITERAL_CLOSE}\n\n{LITERAL_OPEN}{IMAGE_PLACEHOLDER}"),
+            format!("{IMAGE_PLACEHOLDER}{LITERAL_CLOSE}\n\n"),
+        );
+        let glued = prompt
+            .replace(&before, &before.replace('\n', ""))
+            .replace(&after, &after.replace('\n', ""));
+        return glued.replace(IMAGE_PLACEHOLDER, &format!("{LITERAL_CLOSE}{}{LITERAL_OPEN}", image_marker(arch)));
     }
     prompt
         .replace(IMAGE_PLACEHOLDER, &format!("{LITERAL_CLOSE}{}{LITERAL_OPEN}", image_marker(arch)))
@@ -570,6 +582,40 @@ mod tests {
         // Text without pictures stays as it is.
         let plain = render(ocak_tok::TemplateFamily::Inkling, &[msg("user", "hi".into(), None)], true, false);
         assert_eq!(splice_markers(&plain, "inkling2_loop"), plain);
+    }
+
+    #[test]
+    fn nemochonk_images_stand_as_in_its_template() {
+        use ocak_tok::template::{ChatMessage, JinjaTemplate};
+        use ocak_tok::tokenizer::{LITERAL_CLOSE, LITERAL_OPEN};
+        // The user turns of the model's template, which gets the content as one string.
+        let src = "{%- macro content(message, state) -%}{%- set state.sep = '\\n\\n' if state.text else '' -%}\
+                   {%- if message.content is string and message.content -%}{{- state.sep + message.content -}}\
+                   {%- set state.text = true -%}{%- endif -%}{%- endmacro -%}\
+                   {%- set ns = namespace(text=false) -%}{%- for message in messages -%}\
+                   {%- set first = loop.first or messages[loop.index0 - 1].role != message.role -%}\
+                   {%- set last = loop.last or messages[loop.index].role != message.role -%}\
+                   {%- if first %}{% set ns.text = false %}{{ '[INST]' }}{% endif -%}{{- content(message, ns) -}}\
+                   {%- if last %}{{ '[/INST]' }}{% endif -%}{%- endfor -%}";
+        let t = JinjaTemplate::new(src, "", "").unwrap();
+        const P: char = IMAGE_PLACEHOLDER;
+        let prompt = |messages: &[String]| {
+            let m: Vec<_> = messages.iter().map(|c| ChatMessage::new("user", c.as_str())).collect();
+            let s = splice_markers(&t.render(&m, true, true).unwrap(), "nemochonk");
+            assert_eq!(s.matches(LITERAL_OPEN).count(), s.matches(LITERAL_CLOSE).count());
+            s.replace([LITERAL_OPEN, LITERAL_CLOSE], "")
+        };
+        let img = "[IMG][IMG_END]";
+        assert_eq!(prompt(&[format!("{P}what?")]), format!("[INST]{img}what?[/INST]"));
+        assert_eq!(prompt(&[format!("a{P}{P}b")]), format!("[INST]a{img}{img}b[/INST]"));
+        // The blank line between two messages goes away beside an image only, and blank lines of the text stay.
+        assert_eq!(prompt(&["a".into(), "b".into()]), "[INST]a\n\nb[/INST]");
+        assert_eq!(prompt(&["a".into(), format!("{P}b")]), format!("[INST]a{img}b[/INST]"));
+        assert_eq!(prompt(&[format!("a{P}"), "b".into()]), format!("[INST]a{img}b[/INST]"));
+        assert_eq!(prompt(&[format!("a\n\n{P}\n\nb")]), format!("[INST]a\n\n{img}\n\nb[/INST]"));
+        // A marker typed by the client stays text.
+        let typed = splice_markers(&format!("{LITERAL_OPEN}[IMG]{P}{LITERAL_CLOSE}"), "nemochonk");
+        assert!(typed.starts_with(&format!("{LITERAL_OPEN}[IMG]{LITERAL_CLOSE}[IMG][IMG_END]")));
     }
 
     #[test]

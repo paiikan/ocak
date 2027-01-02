@@ -450,6 +450,8 @@ pub const ARCH_SPECS: &[ArchSpec] = &[
         custom_exec: true,
         hip_supported: false,
         allows_custom_rope_scaling: true,
+        image_linear_positions: true,
+        image_pad_token: "[IMG]",
         ..ArchSpec::base("nemochonk")
     },
     ArchSpec {

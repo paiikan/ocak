@@ -143,21 +143,21 @@ non-streaming only) returns several choices, run as concurrent requests with see
 `image`) get a 400 on native models instead of being dropped silently, except vision models (below); bridged models
 still receive them.
 
-**Images (Qwen2.5-VL, Qwen3-VL, Qwen3.5 and its family (Qwen3.8, Ornith, Qwopus), Qwen4, Gemma 3, Gemma 4, Muse Glimmer, Inkling-2-Mini, Neutrino-2; native).** A decoder that has its vision `mmproj-*.gguf` in the same
+**Images (Qwen2.5-VL, Qwen3-VL, Qwen3.5 and its family (Qwen3.8, Ornith, Qwopus), Qwen4, Gemma 3, Gemma 4, Muse Glimmer, Inkling-2-Mini, Neutrino-2, Mistral 5 (NemoChonk); native).** A decoder that has its vision `mmproj-*.gguf` in the same
 directory is served by the native engine with image input (on by default; `--native-vision false` / `OCAK_NATIVE_VISION=0`
-keeps such models on the llama-server bridge). The decoder runs on Vulkan, HIP (not the Qwen3.5 family, Inkling-2-Mini and Neutrino-2) or the CPU (`--backend`); the vision encoder runs
+keeps such models on the llama-server bridge). The decoder runs on Vulkan, HIP (not the Qwen3.5 family, Inkling-2-Mini and Neutrino-2) or the CPU (`--backend`; Mistral 5 takes no images there); the vision encoder runs
 on Vulkan whichever decoder is chosen (0.2 s for 200 tokens, 0.7 s for 576, falls back to the CPU encoder when the GPU one cannot be set up; Muse Glimmer's
 1.9B-parameter encoder takes ~1.1 s for a 286-token image and ~2.6 s for 512, ~1.5 s / ~3.6 s when the decoder has filled
 VRAM and its weights stay in host memory, versus ~25 s / ~47 s on 12 CPU threads; Inkling-2's ~0.2 s for 256 tokens) and
 its output is cached per image (the most recent ones, up to 512 MB of RAM); the KV pages of a prompt with an image are cached as well (keyed by the picture's
 content), so a conversation that keeps sending the same picture pays once. Images must be base64: OpenAI `image_url` / `input_image` with a `data:` URL, Anthropic `image` with a
 `base64` source; remote URLs are refused (400) rather than fetched. PNG and JPEG, up to 32 images per request.
-Each image is scaled (aspect ratio kept, sides multiples of 32; 48 for Gemma 4, 28 for Muse Glimmer; Inkling-2-Mini and Neutrino-2 keep the picture's size,
+Each image is scaled (aspect ratio kept, sides multiples of 32; 48 for Gemma 4, 28 for Muse Glimmer and Mistral 5; Inkling-2-Mini and Neutrino-2 keep the picture's size,
 padded to multiples of 40) to at most `--vision-max-tokens` decoder tokens (default 512), so latency is bounded; streaming, `n`, sampling and stop sequences work as for text. MTP
-heads draft for image requests too. Output matches `llama-mtmd-cli` for greedy decoding on the same image.
+heads draft for image requests too. Output matches `llama-mtmd-cli` for greedy decoding on the same image (not compared for Mistral 5).
 
 The projector has to belong to the model's family (`qwen2.5vl_merger` for Qwen2.5-VL, `qwen3vl_merger` for Qwen3-VL / Qwen3.5 / Qwen4, `gemma4v` / `gemma4uv`
-for Gemma 4, `gemma3` for Gemma 3, `muse-glimmer` / `muse-glimmer-1.5` for Muse Glimmer, `inkling2v` for Inkling-2-Mini / Neutrino-2, `minicpmo5_5` for MiniCPM-o 5.5) and end in its embedding width, so several projectors can share a folder. One in
+for Gemma 4, `gemma3` for Gemma 3, `muse-glimmer` / `muse-glimmer-1.5` for Muse Glimmer, `inkling2v` for Inkling-2-Mini / Neutrino-2, `pixtral` for Mistral 5, `minicpmo5_5` for MiniCPM-o 5.5) and end in its embedding width, so several projectors can share a folder. One in
 the model's own folder wins; otherwise a matching projector anywhere in the models folders is used (e.g. a shared
 `gemma-mmproj/`), the one with the closest file name first. `mtp-<model>.gguf` heads are companion files too: they
 are not listed as models.
@@ -169,6 +169,8 @@ image is prefilled as one batch and is capped at 256 tokens there. The Gemma 4 E
 run on Vulkan (Gemma 3: about 2 s per image, 55 s on the CPU); the Gemma 4 12B+ embedder has no transformer and runs
 on the CPU in well under 0.1 s. When the GPU has no memory left for a picture, that picture is encoded on the
 CPU, which takes much longer; the next one tries the GPU again.
+Mistral 5's encoder runs on the CPU only (about 34 s for a 505-token image on a Ryzen 7 5800X3D); its row-end tokens count in
+`--vision-max-tokens`. Its chats with images are read again from the start at every turn, without encoding their images again.
 
 **Audio (Gemma 4 E2B, E4B, 12B; native).** The same `mmproj` carries an audio encoder: send OpenAI `input_audio`
 parts (`{"type": "input_audio", "input_audio": {"data": <base64 file>, "format": "wav"}}`) in chat messages, in any

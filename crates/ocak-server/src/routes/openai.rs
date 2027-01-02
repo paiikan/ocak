@@ -81,7 +81,7 @@ pub(crate) fn has_image_parts(messages: &[Value]) -> bool {
 }
 
 pub(crate) const IMAGE_UNSUPPORTED: &str =
-    "this model takes no image or audio input: images need Qwen3-VL, Qwen3.5, Qwen4, Gemma 3, Gemma 4, Muse Glimmer, Inkling-2-Mini, Neutrino-2 or MiniCPM-o 5.5 with its mmproj in the same folder (audio: Gemma 4 E2B, E4B or 12B, or MiniCPM-o 5.5 with its audio encoder file); remove those parts or use a bridged model";
+    "this model takes no image or audio input: images need Qwen3-VL, Qwen3.5, Qwen4, Gemma 3, Gemma 4, Muse Glimmer, Inkling-2-Mini, Neutrino-2, Mistral 5 (NemoChonk) or MiniCPM-o 5.5 with its mmproj in the same folder (audio: Gemma 4 E2B, E4B or 12B, or MiniCPM-o 5.5 with its audio encoder file); remove those parts or use a bridged model";
 
 pub(crate) fn def_max_tok() -> usize {
     256

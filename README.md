@@ -119,7 +119,7 @@ for text to speech: 50 model architectures from 0.6B to 95B, and fine-tunes of t
 | **Meta** | Muse Glimmer 1.5 30B 🖼️ · Llama |
 | **OpenAI** | gpt-oss 20B, 120B · Whisper (tiny to large-v3-turbo) 🎤 |
 | **NVIDIA** | Nemotron 3 Nano 30B · Nemotron 3.5 Bolt 74B · Cascade-3 30B · Nemotron-H dense (untested) · Dory 2.0 4B · Nemotron-Labs-Diffusion 3B, 8B · Parakeet TDT 0.6B v3 🎤 |
-| **Mistral** | Mistral 5 / NemoChonk Nano 95B · Mistral Small 3.1, 3.2 · Ministral 3 · Devstral |
+| **Mistral** | Mistral 5 / NemoChonk Nano 95B 🖼️ · Mistral Small 3.1, 3.2 · Ministral 3 · Devstral |
 | **Liquid AI** | LFM3 1.7B · LFM2.5 (2.6B, 8B-A1B, 24B-A2B) |
 | **DeepSeek, GLM, Kimi** | DeepSeek V2, V3, R1 · GLM-4 to GLM-4.7, GLM-4.7-Flash · Kimi-K2 |
 | **IBM** | Granite 4.2 (3B, 8B, 30B), 4.1, 4.0 (350M, 1B, Micro and the Mamba2 hybrids up to H-Tiny, H-Small), 3.x |

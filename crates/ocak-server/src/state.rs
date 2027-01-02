@@ -336,16 +336,23 @@ impl AppState {
     /// The encoder files of a decoder that the native engine serves with image input (`native_vision` on, a
     /// projector of the model's family, see `probe_vision_mmproj`: `qwen2.5vl_merger` for Qwen2.5-VL, `qwen3vl_merger` for Qwen3-VL / Qwen4, `gemma4v` /
     /// `gemma4uv` for Gemma 4, `gemma3` for Gemma 3, `muse-glimmer[-1.5]` for Muse Glimmer, `inkling2v` for
-    /// Inkling-2 / Neutrino-2, `minicpmo5_5` / `minicpmo5` / `minicpmv4_7` for MiniCPM; not the ASR model).
+    /// Inkling-2 / Neutrino-2, `pixtral` for NemoChonk, `minicpmo5_5` / `minicpmo5` / `minicpmv4_7` for MiniCPM; not the ASR model).
     fn projector(&self, e: &CatalogEntry) -> Projector {
         if !self.cfg.native_vision
-            || !matches!(e.arch.as_str(), "qwen2vl" | "qwen3vl" | "qwen4exp" | "qwen35" | "qwen35moe" | "gemma3" | "gemma4" | "muse-glimmer" | "inkling2_loop")
+            || !matches!(e.arch.as_str(), "qwen2vl" | "qwen3vl" | "qwen4exp" | "qwen35" | "qwen35moe" | "gemma3" | "gemma4" | "muse-glimmer" | "inkling2_loop" | "nemochonk")
             || e.is_mmproj
             || e.id.to_lowercase().contains("asr")
             // The HIP executors of these have no image path.
             || (self.cfg.backend == BackendKind::Hip && (e.arch.starts_with("qwen35") || matches!(e.arch.as_str(), "qwen2vl" | "inkling2_loop")))
         {
             return Projector::default();
+        }
+        // With HIP this model runs on Vulkan anyway.
+        if e.arch == "nemochonk" && self.cfg.backend == BackendKind::CpuAvx2 {
+            return Projector {
+                skipped: Some(format!("{} takes no image input on the CPU", e.id)),
+                ..Default::default()
+            };
         }
         if let Some(hit) = self.vision_mmproj_cache.lock().unwrap_or_else(|p| p.into_inner()).get(&e.id) {
             return hit.clone();
@@ -389,6 +396,8 @@ impl AppState {
                         "gemma3" => ty == Some("gemma3"),
                         "muse-glimmer" => matches!(ty, Some("muse-glimmer" | "muse-glimmer-1.5")),
                         "inkling2_loop" => ty == Some("inkling2v"),
+                        // Older Mistral models have this type too, without what the encoder needs.
+                        "nemochonk" => ty == Some("pixtral") && g.get_str("clip.vision.image_resize_algo") == Some("bicubic_opencv"),
                         "qwen2vl" => ty == Some("qwen2.5vl_merger"),
                         // The same encoder, but only Qwen3-VL takes DeepStack features from it.
                         a => {

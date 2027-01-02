@@ -715,6 +715,29 @@ struct NemoVerState {
     cap: usize,
 }
 
+/// The rows of a chunk: tokens to look up, or the embeddings of an image.
+#[derive(Clone, Copy)]
+enum Rows<'a> {
+    Tokens(&'a [u32]),
+    Embds(&'a [&'a [f32]]),
+}
+
+impl<'a> Rows<'a> {
+    fn len(self) -> usize {
+        match self {
+            Rows::Tokens(t) => t.len(),
+            Rows::Embds(e) => e.len(),
+        }
+    }
+
+    fn part(self, r: std::ops::Range<usize>) -> Rows<'a> {
+        match self {
+            Rows::Tokens(t) => Rows::Tokens(&t[r]),
+            Rows::Embds(e) => Rows::Embds(&e[r]),
+        }
+    }
+}
+
 pub struct NemoChonkVkExec {
     g: Arc<GgufFile>,
     ctx: Arc<VkContext>,
@@ -1868,9 +1891,20 @@ impl NemoChonkVkExec {
         want_hidden: bool,
         argmax: bool,
     ) -> Result<Option<u32>, EngineError> {
-        let mut r = self.run_chunk_inner(tokens, pos0, want_logits, want_hidden, argmax);
+        self.run_rows(Rows::Tokens(tokens), pos0, want_logits, want_hidden, argmax)
+    }
+
+    fn run_rows(
+        &mut self,
+        rows: Rows<'_>,
+        pos0: usize,
+        want_logits: bool,
+        want_hidden: bool,
+        argmax: bool,
+    ) -> Result<Option<u32>, EngineError> {
+        let mut r = self.run_chunk_inner(rows, pos0, want_logits, want_hidden, argmax);
         if std::mem::take(&mut self.no_prefill_bufs) {
-            r = self.run_in_pieces(tokens, pos0, want_logits, want_hidden, argmax);
+            r = self.run_in_pieces(rows, pos0, want_logits, want_hidden, argmax);
         }
         if r.is_err() {
             // An expert gets its slot before it is read: after a failed read the slots may not hold what the tables say.
@@ -1889,13 +1923,13 @@ impl NemoChonkVkExec {
     /// instead of two, and below `STREAM_MIN_BT` tokens experts are read one by one, as in decode. Slow, but it answers.
     fn run_in_pieces(
         &mut self,
-        tokens: &[u32],
+        rows: Rows<'_>,
         pos0: usize,
         want_logits: bool,
         want_hidden: bool,
         argmax: bool,
     ) -> Result<Option<u32>, EngineError> {
-        let n = if tokens.len() > MAX_MOE_BT {
+        let n = if rows.len() > MAX_MOE_BT {
             MAX_MOE_BT
         } else {
             STREAM_MIN_BT as usize - 1
@@ -1906,11 +1940,12 @@ impl NemoChonkVkExec {
         let from = self.collect_from.take();
         let mut collected = Vec::new();
         let mut best = None;
-        for (i, piece) in tokens.chunks(n).enumerate() {
-            let (off, last) = (i * n, i * n + piece.len() == tokens.len());
+        for off in (0..rows.len()).step_by(n) {
+            let piece = rows.part(off..(off + n).min(rows.len()));
+            let last = off + piece.len() == rows.len();
             self.collect_from = from.filter(|&f| f < off + piece.len()).map(|f| f.max(off) - off);
             let collects = self.collect_from.is_some();
-            best = self.run_chunk(piece, pos0 + off, want_logits && last, want_hidden && last, argmax && last)?;
+            best = self.run_rows(piece, pos0 + off, want_logits && last, want_hidden && last, argmax && last)?;
             if collects {
                 collected.append(&mut self.collected);
             }
@@ -1922,26 +1957,26 @@ impl NemoChonkVkExec {
 
     fn run_chunk_inner(
         &mut self,
-        tokens: &[u32],
+        rows: Rows<'_>,
         pos0: usize,
         want_logits: bool,
         want_hidden: bool,
         argmax: bool,
     ) -> Result<Option<u32>, EngineError> {
-        let bt = tokens.len() as u32;
+        let bt = rows.len() as u32;
         if bt == 0 {
             return Ok(None);
         }
-        if pos0 + tokens.len() > self.max_ctx {
+        if pos0 + rows.len() > self.max_ctx {
             return Err(EngineError::Context(format!(
                 "pos {} >= max_ctx {}",
-                pos0 + tokens.len() - 1,
+                pos0 + rows.len() - 1,
                 self.max_ctx
             )));
         }
 
         if self.rows.is_empty() {
-            self.seq.ensure_cap(pos0 + tokens.len())?;
+            self.seq.ensure_cap(pos0 + rows.len())?;
         }
         // GDP states and KV caches of every row's own sequence; everything else runs on all rows at once.
         let seqs = self.seq.of_rows(&self.rows);
@@ -2007,7 +2042,7 @@ impl NemoChonkVkExec {
             .as_ref()
             .is_some_and(|p| bt <= MAX_MOE_BT as u32 || p.is_double_buffered());
         if from_disk && half_prefetcher.is_none() && !tensors_fit && self.stream.is_none() {
-            // Nothing was computed yet: `run_chunk` starts over with smaller pieces.
+            // Nothing was computed yet: `run_rows` starts over with smaller pieces.
             self.no_prefill_bufs = true;
             return Ok(None);
         }
@@ -2015,7 +2050,10 @@ impl NemoChonkVkExec {
         rec.set_defer_barriers(true);
 
         // 1. Embed tokens into `cur` and replicate across the 3 streams.
-        rec.embed_batch(self.tok_embd.ty, &self.tok_embd.buf, tokens, &self.b.cur, 0, ne);
+        match rows {
+            Rows::Tokens(tokens) => rec.embed_batch(self.tok_embd.ty, &self.tok_embd.buf, tokens, &self.b.cur, 0, ne),
+            Rows::Embds(embds) => rec.update(&self.b.cur, 0, bytemuck::cast_slice(&embds.concat())),
+        }
         rec.barrier();
         for t in 0..bt {
             let src_off = (t * ne) as u64;
@@ -3963,7 +4001,7 @@ impl NemoChonkVkExec {
             if let (Some(store), Some(ms)) = (self.disk_store.as_mut(), self.miss_stage.as_ref()) {
                 store.flush_pending_l2_admits(ms.bytes());
             }
-            let mut out = vec![0.0f32; tokens.len() * self.cfg.n_vocab];
+            let mut out = vec![0.0f32; rows.len() * self.cfg.n_vocab];
             rec.finish_and_read(&mut [(&self.b.logits, 0, bytemuck::cast_slice_mut(&mut out))])
                 .map_err(|e| EngineError::Backend(e.to_string()))?;
             self.row_logits.extend(out.chunks(self.cfg.n_vocab).map(<[f32]>::to_vec));
@@ -4898,6 +4936,47 @@ impl Executor for NemoChonkVkExec {
             let end = (off + self.pb).min(tokens.len());
             let is_last = end == tokens.len();
             self.run_chunk(&tokens[off..end], pos0 + off, is_last && out.logits, is_last && out.hidden, false)?;
+            off = end;
+        }
+        Ok(())
+    }
+
+    fn forward_image_embd(
+        &mut self,
+        embd: &[f32],
+        deepstack: &[&[f32]],
+        pos: usize,
+        rope: [i32; 3],
+        page_table: &[u32],
+        out: Out,
+    ) -> Result<(), EngineError> {
+        self.forward_image_batch(&[embd], &[deepstack.to_vec()], pos, &[rope], page_table, out)
+    }
+
+    /// The model has no RoPE: an image is a run of rows like any other.
+    fn forward_image_batch(
+        &mut self,
+        embds: &[&[f32]],
+        _deepstack: &[Vec<&[f32]>],
+        pos0: usize,
+        _rope: &[[i32; 3]],
+        _page_table: &[u32],
+        out: Out,
+    ) -> Result<(), EngineError> {
+        if embds.iter().any(|e| e.len() != self.cfg.n_embd) {
+            return Err(EngineError::Unsupported("image embedding width differs from the model's".into()));
+        }
+        let mut off = 0usize;
+        while off < embds.len() {
+            let end = (off + self.pb).min(embds.len());
+            let last = end == embds.len();
+            self.run_rows(
+                Rows::Embds(&embds[off..end]),
+                pos0 + off,
+                last && out.logits,
+                last && out.hidden,
+                false,
+            )?;
             off = end;
         }
         Ok(())

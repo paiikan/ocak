@@ -1961,7 +1961,7 @@ fn build_nemochonk(path: &std::path::Path, (heads, hd): (usize, usize), (idx_h, 
         Kv::U32("nemochonk.attention.indexer.head_count", idx_h as u32),
         Kv::U32("nemochonk.attention.indexer.key_length", idx_d as u32),
         Kv::U32("nemochonk.attention.indexer.top_k", top_k),
-        Kv::U32("nemochonk.context_length", 256),
+        Kv::U32("nemochonk.context_length", 1536),
         Kv::F32("nemochonk.rope.freq_base", 10000.0),
         Kv::F32("nemochonk.attention.layer_norm_rms_epsilon", 1e-5),
         Kv::F32("nemochonk.attention.layer_norm_epsilon", 1e-6),
@@ -2155,6 +2155,53 @@ fn nemochonk_vk_linear_state_round_trip() {
     assert!(ex.import_linear_state(&blob).unwrap());
     ex.forward_batch(&toks[k..], k, &PT, last).unwrap();
     assert_eq!(ex.logits(), &want[..], "resumed logits differ from the uninterrupted run");
+    let _ = std::fs::remove_file(&path);
+}
+
+/// The embeddings of a text, fed as an image, give the logits of its tokens to the bit: alone, and before, between and after tokens.
+#[cfg(feature = "vulkan")]
+#[test]
+fn nemochonk_vk_rows_match_tokens() {
+    const N: usize = 1300;
+    if ocak_vk::VkContext::new().is_err() {
+        return;
+    }
+    let _gpu = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = std::env::temp_dir().join(format!("ocak-nemochonk-rows-{}.gguf", std::process::id()));
+    build_nemochonk(&path, (NH, HD), (2, 16), 2048);
+    let g = Arc::new(GgufFile::open(&path).unwrap());
+    let toks: Vec<u32> = (0..N).map(|i| ((i * i * 7 + i * 13 + 5) % V) as u32).collect();
+    let table: Vec<f32> = g
+        .tensor_data(g.tensor("token_embd.weight").unwrap())
+        .chunks_exact(4)
+        .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+        .collect();
+    let rows: Vec<&[f32]> = toks.iter().map(|&t| &table[t as usize * E..][..E]).collect();
+    let out = |logits| Out { logits, hidden: false };
+    let new = || ocak_engine::nemochonk_vk::NemoChonkVkExec::new(g.clone(), 1536).unwrap();
+    // The last but one is longer than a prefill chunk (1024).
+    for image in [0..N, 0..1, 30..31, 10..1200, 100..N] {
+        let (mut by_token, mut by_row) = (new(), new());
+        for part in [0..image.start, image.clone(), image.end..N] {
+            let (at, last) = (part.start, part.end == N);
+            if part.is_empty() {
+                continue;
+            }
+            by_token.forward_batch(&toks[part.clone()], at, &PT, out(last)).unwrap();
+            if part == image {
+                let n = part.len();
+                by_row
+                    .forward_image_batch(&rows[part], &vec![Vec::new(); n], at, &vec![[0; 3]; n], &PT, out(last))
+                    .unwrap();
+            } else {
+                by_row.forward_batch(&toks[part], at, &PT, out(last)).unwrap();
+            }
+        }
+        assert!(by_token.logits().iter().any(|v| *v != 0.0));
+        assert_eq!(by_token.logits(), by_row.logits(), "rows {image:?}");
+    }
+    let narrow = vec![0f32; E - 1];
+    assert!(new().forward_image_embd(&narrow, &[], 0, [0; 3], &PT, out(true)).is_err());
     let _ = std::fs::remove_file(&path);
 }
 

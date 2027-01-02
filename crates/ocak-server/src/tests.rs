@@ -1938,10 +1938,14 @@ fn tiny_gguf_kv_str(path: &std::path::Path, key: &str, value: &str) {
 }
 
 fn tiny_gguf_arch_kv_str(path: &std::path::Path, arch: &str, key: &str, value: &str) {
+    tiny_gguf_arch_kvs(path, arch, &[(key, value)]);
+}
+
+fn tiny_gguf_arch_kvs(path: &std::path::Path, arch: &str, kvs: &[(&str, &str)]) {
     let mut b = b"GGUF".to_vec();
     b.extend_from_slice(&3u32.to_le_bytes());
     b.extend_from_slice(&0u64.to_le_bytes()); // tensors
-    b.extend_from_slice(&2u64.to_le_bytes()); // kv
+    b.extend_from_slice(&(1 + kvs.len() as u64).to_le_bytes()); // kv
     let kv = |b: &mut Vec<u8>, k: &str, v: &str| {
         b.extend_from_slice(&(k.len() as u64).to_le_bytes());
         b.extend_from_slice(k.as_bytes());
@@ -1950,7 +1954,9 @@ fn tiny_gguf_arch_kv_str(path: &std::path::Path, arch: &str, key: &str, value: &
         b.extend_from_slice(v.as_bytes());
     };
     kv(&mut b, "general.architecture", arch);
-    kv(&mut b, key, value);
+    for (k, v) in kvs {
+        kv(&mut b, k, v);
+    }
     std::fs::write(path, b).unwrap();
 }
 
@@ -2214,6 +2220,38 @@ async fn unsupported_projector_is_named() {
         let (st, body) = call(&app, "POST", "/v1/chat/completions", Some(req)).await;
         assert_eq!(st, StatusCode::BAD_REQUEST, "{body}");
         assert!(body.contains(want), "{body}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// NemoChonk takes its `pixtral` projector, also with HIP, where it runs on Vulkan, but not an older Mistral's; the CPU backend says no.
+#[test]
+fn nemochonk_takes_its_pixtral_projector() {
+    let dir = std::env::temp_dir().join(format!("ocak-pixtral-projector-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    tiny_gguf_arch(&dir.join("Nemo-IQ2_S.gguf"), "nemochonk");
+    for (ty, resize, backend, takes) in [
+        ("pixtral", "bicubic_opencv", BackendKind::Vulkan, true),
+        ("pixtral", "bilinear", BackendKind::Vulkan, false),
+        ("gemma3", "bicubic_opencv", BackendKind::Vulkan, false),
+        ("pixtral", "bicubic_opencv", BackendKind::Hip, true),
+        ("pixtral", "bicubic_opencv", BackendKind::CpuAvx2, false),
+    ] {
+        let kvs = [("clip.projector_type", ty), ("clip.vision.image_resize_algo", resize)];
+        tiny_gguf_arch_kvs(&dir.join("mmproj-Nemo-Q8_0.gguf"), "clip", &kvs);
+        let st = AppState::new(ServerConfig {
+            models_dirs: vec![dir.clone()],
+            backend,
+            ..Default::default()
+        });
+        let e = st.find_model("Nemo-IQ2_S").unwrap();
+        assert_eq!(st.takes_media(&e), takes, "{ty} {resize} {backend:?}");
+        let content = json!([{"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}]);
+        let r = st.check_media(&e, &[json!({"role": "user", "content": content})]);
+        if backend == BackendKind::CpuAvx2 {
+            assert!(r.unwrap_err().1.contains("on the CPU"));
+        }
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -48,7 +48,7 @@ struct Args {
     draft_gpu: Option<String>,
     #[arg(long, env = "OCAK_API_KEY")]
     api_key: Option<String>,
-    /// Serve vision models (Qwen2.5-VL, Qwen3-VL, the Qwen3.5 family, Qwen4, Gemma 3, Gemma 4, Muse Glimmer, Inkling-2-Mini, Neutrino-2, MiniCPM-o 5.5: decoder + vision mmproj) with the native engine and image input; `false` keeps them on the llama-server bridge
+    /// Serve vision models (Qwen2.5-VL, Qwen3-VL, the Qwen3.5 family, Qwen4, Gemma 3, Gemma 4, Muse Glimmer, Inkling-2-Mini, Neutrino-2, Mistral 5 (NemoChonk), MiniCPM-o 5.5: decoder + vision mmproj) with the native engine and image input; `false` keeps them on the llama-server bridge
     #[arg(long, env = "OCAK_NATIVE_VISION", default_value_t = true, action = clap::ArgAction::Set)]
     native_vision: bool,
     /// Most decoder tokens one image may take (larger images are scaled down)

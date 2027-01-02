@@ -212,6 +212,8 @@ impl PixtralVisionEncoder {
         let mut f = self.mm[0].apply(g, &self.merger.apply(g, &x, oh * ow), oh * ow);
         f.par_iter_mut().for_each(|v| *v = gelu_tanh(*v));
         let rows = self.mm[1].apply(g, &f, oh * ow);
+        // 1.8 GB beside a decoder that may fill the RAM, and the server keeps the result of each picture.
+        g.release_pages();
         Ok(VisionEmbeds::new((oh, ow), with_breaks(&rows, ow, &self.img_break), Vec::new()))
     }
 }

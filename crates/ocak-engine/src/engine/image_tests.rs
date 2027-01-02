@@ -229,7 +229,7 @@ impl Executor for StandIn {
 fn tiny_model(path: &Path) {
     const E: u64 = 32;
     let mut tokens: Vec<String> = (0..LETTERS).map(|i| ((b'a' + i as u8) as char).to_string()).collect();
-    tokens.extend([START, "<|im_end|>", "<|vision_start|>", PAD, "<|vision_end|>"].map(String::from));
+    tokens.extend([START, "<|im_end|>", "<|vision_start|>", PAD, "<|vision_end|>", "[IMG]"].map(String::from));
     let v = tokens.len() as u64;
     let s = |b: &mut Vec<u8>, s: &str| {
         b.extend((s.len() as u64).to_le_bytes());
@@ -702,4 +702,47 @@ fn a_prompt_is_read_as_before_when_its_client_stays() {
         assert_eq!((one.finish_reason, one.timings.prompt_n), (FinishReason::Cancelled, 605));
         assert!(!one.tokens.is_empty());
     }
+}
+
+/// NemoChonk reads a chat about a picture from the start at every turn: never on from another picture, nor from a text that
+/// has the same tokens.
+#[test]
+fn nemochonk_never_resumes_a_chat_with_images() {
+    let nemo = |tag: &str| {
+        let (mut e, sh) = engine(tag, false);
+        e.cfg.arch = "nemochonk".into();
+        e.cfg.rope_sections = None;
+        (e, sh)
+    };
+    let (mut e, sh) = nemo("nemo");
+    let (mut f, fsh) = nemo("nemo-full");
+    let text = "abcdefghijklmnop".repeat(20);
+    let (a, b) = ([picture(3, 4, 1.0)], [picture(3, 4, 2.0)]);
+    let p = format!("{text}[IMG]op");
+    let mut fresh = |p: &str, images: &[Arc<VisionEmbeds>]| full(&mut f, &fsh, p, images);
+    // A long text chat first: it is kept in host memory meanwhile, and only it comes back.
+    let chat = ask(&mut e, &sh, &text, &[]);
+    for images in [&a, &b, &a] {
+        let r = ask(&mut e, &sh, &p, images);
+        assert_eq!((r.cache_n, r.needs_solo), (0, true));
+        same(&r, &fresh(&p, images));
+        assert!(e.linear_cached.is_empty() && e.linear_snap.is_none());
+    }
+    let (with_a, with_b) = (fresh(&p, &a), fresh(&p, &b));
+    assert_ne!(with_a.seq.cache, with_b.seq.cache);
+    // The second turn of the chat about `a`.
+    let next = format!("{p}{}abc", with_a.text);
+    let r = ask(&mut e, &sh, &next, &a);
+    assert_eq!(r.cache_n, 0);
+    same(&r, &fresh(&next, &a));
+    // The first chat comes back; then a text with the tokens of the expanded prompt, which shares no more than the text.
+    let back = format!("{text}{}c", chat.text);
+    let r = ask(&mut e, &sh, &back, &[]);
+    assert!(r.cache_n > 0);
+    same(&r, &fresh(&back, &[]));
+    ask(&mut e, &sh, &p, &a);
+    let typed = format!("{text}{}op", "[IMG]".repeat(12));
+    let r = ask(&mut e, &sh, &typed, &[]);
+    assert!(r.cache_n <= 320, "cache {}", r.cache_n);
+    same(&r, &fresh(&typed, &[]));
 }

@@ -910,6 +910,17 @@ impl GgufFile {
         }
     }
 
+    /// Lets the system have the RAM of this file's pages, which the CPU computed with and will not need for a while. They stay
+    /// cached and come back on the next access without a read, unless something else needed the RAM.
+    pub fn release_pages(&self) {
+        self.unmap_pages();
+        #[cfg(windows)]
+        for sh in &self.shards {
+            // SAFETY: a live read-only mapping of this length, which nothing locks.
+            unsafe { crate::coldread::release(sh.mmap.as_ptr(), sh.mmap.len()) };
+        }
+    }
+
     pub fn get_str(&self, k: &str) -> Option<&str> {
         self.kv.get(k).and_then(|v| v.as_str())
     }

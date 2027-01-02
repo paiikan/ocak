@@ -494,13 +494,24 @@ mod imp {
         }
     }
 
-    /// See `super::release_mapped`.
-    pub fn release_mapped() -> bool {
+    /// Takes a mapped range out of the working set.
+    ///
+    /// # Safety
+    /// A live mapping without locked pages.
+    pub unsafe fn release(start: *const u8, len: usize) {
         extern "system" {
             fn VirtualUnlock(address: *const c_void, size: usize) -> i32;
         }
         /// A call may stop at a page that is not in memory, so a large range goes in pieces.
         const PIECE: usize = 1 << 20;
+        for at in (0..len).step_by(PIECE) {
+            // Nothing is locked, so the call fails with ERROR_NOT_LOCKED, and as documented takes the pages out.
+            VirtualUnlock(start.add(at) as *const _, PIECE.min(len - at));
+        }
+    }
+
+    /// See `super::release_mapped`.
+    pub fn release_mapped() -> bool {
         let mut last = RELEASED.lock().unwrap_or_else(|e| e.into_inner());
         // Held to the end: a file cannot be unmapped meanwhile.
         let maps = MAPS.read().unwrap_or_else(|e| e.into_inner());
@@ -511,11 +522,8 @@ mod imp {
         }
         let t0 = Instant::now();
         for m in maps.iter() {
-            for at in (0..m.len).step_by(PIECE) {
-                // SAFETY: a range inside a live read-only mapping. Nothing locks it, so the call fails with
-                // ERROR_NOT_LOCKED, and as documented takes the pages out of the working set.
-                unsafe { VirtualUnlock((m.start + at) as *const _, PIECE.min(m.len - at)) };
-            }
+            // SAFETY: a live read-only mapping of this length, which nothing locks.
+            unsafe { release(m.start as *const u8, m.len) };
         }
         *last = Some((Instant::now(), t0.elapsed()));
         true
@@ -539,6 +547,8 @@ mod imp {
     }
 }
 
+#[cfg(windows)]
+pub(crate) use imp::release;
 pub(crate) use imp::Registration;
 
 /// Copies `n` bytes from a mapped model file to `dst`, reading the parts that are not in memory directly from the file.
