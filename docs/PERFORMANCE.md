@@ -527,6 +527,18 @@ measurements that led to the defaults. The current meaning of a setting is the o
 
 - **`OCAK_RBA_COLD=auto|gtt|nvme`**: With `OCAK_RBA_KV`: selects where cold KV pages live. Default `auto` never writes to disk (chooses only between off and RAM/GTT, printing a one-line hint when context KV would exceed RAM or `1/3` VRAM). `gtt` selects Phase 1 Host GTT; `nvme` opts into Phase 2 (bounded L2 RAM + 4K-aligned temporary NVMe files) once context exceeds the bank window (or at any context with `OCAK_RBA_KV=1`), enabling `256K–1M` contexts on `<= 8 GiB` GPUs and UMA APUs. Multi-slot concurrent requests temporarily materialize KV to normal buffers and keep the NVMe tier off while slots are active.
 
+  Measured by barbicane (2027-01-02) with a 20,480-token prompt, so the larger contexts were reserved, not filled (`OCAK_QWEN4_GROW=0`). Both models are 35B IQ3_S files. RX 6700S: 8 GiB VRAM, 16 GiB RAM, Windows, experts from the SSD. ROG Ally X: 15.6 GiB for the GPU, 7.5 GiB for the system, Linux, model in memory. Prompt / answer in tok/s:
+
+  | Context | RX 6700S, RAM (`gtt`) | RX 6700S, `nvme` | Ally X, default | Ally X, `nvme` |
+  |---|---:|---:|---:|---:|
+  | 64K | 311 / 11.0 | 328 / 10.7 | 468 / 38.0 | 434 / 34.8 |
+  | 128K | 306 / 10.9 | 333 / 11.0 | out of memory | 438 / 37.0 |
+  | 256K | 312 / 10.2 | 337 / 10.4 | | 453 / 36.1 |
+  | 512K | 181 / 8.7 | 338 / 8.9 | | 458 / 35.8 |
+  | 1M | out of memory | 327 / 8.8 | | 436 / 35.6 |
+
+  As long as the context fits in RAM, `nvme` brings little. Beyond that it is what makes the context possible.
+
 - **`OCAK_RBA_PREFILL_SLICE=N`**: With `OCAK_RBA_KV`: token sub-slice width resolved into the VRAM bank during sparse prefill (default `64`; `0` bypasses RBA during Phase 1 GTT prefill). Keeps long-context prefill near full VRAM speed (~92% hit rate at 62K, ~87% at 125K, 100% bit-exact) and pre-warms the bank for decode token 0; in Phase 2 NVMe mode, slices whose unique page footprint exceeds bank capacity stream overflow misses directly from an overflow staging buffer (`overflow_mode=2`) without shrinking the slice, falling back to halving only if total misses exceed `MAX_MISSES` (`1536`).
 
 - **`OCAK_EXPERT_CACHE` (Qwen4)**: For Qwen4 the cache is sized from the VRAM left after the resident layers (up to 128 experts per host layer, each host layer gets the same number); `0` disables.
