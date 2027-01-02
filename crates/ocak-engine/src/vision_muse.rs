@@ -78,7 +78,7 @@ fn lnorm(g: &GgufFile, base: &str) -> Result<(Vec<f32>, Vec<f32>), EngineError> 
     Ok((req_f32(g, &format!("{base}.weight"))?, req_f32(g, &format!("{base}.bias"))?))
 }
 
-fn projector_type(g: &GgufFile) -> Option<&str> {
+pub(crate) fn projector_type(g: &GgufFile) -> Option<&str> {
     g.get_str("clip.vision.projector_type").or_else(|| g.get_str("clip.projector_type"))
 }
 
@@ -324,23 +324,17 @@ impl MuseVisionEncoder {
     pub(crate) fn shuffle(&self, hid: &[f32], gh: usize, gw: usize) -> Vec<f32> {
         let d = self.n_embd;
         let m = self.merge;
+        if !self.inkling {
+            return pixel_shuffle(hid, gw, d, m);
+        }
         let ow = gw / m;
         let wide = d * m * m;
         let mut x = vec![0f32; (gh / m) * ow * wide];
         x.par_chunks_mut(wide).enumerate().for_each(|(o, row)| {
             let (oy, ox) = (o / ow, o % ow);
-            for ry in 0..m {
-                for rx in 0..m {
-                    let s = ry * m + rx;
-                    let src = &hid[((oy * m + ry) * gw + ox * m + rx) * d..][..d];
-                    if self.inkling {
-                        row[s * d..(s + 1) * d].copy_from_slice(src);
-                        continue;
-                    }
-                    for (c, &v) in src.iter().enumerate() {
-                        row[c * m * m + s] = v;
-                    }
-                }
+            for (s, part) in row.chunks_mut(d).enumerate() {
+                let (ry, rx) = (s / m, s % m);
+                part.copy_from_slice(&hid[((oy * m + ry) * gw + ox * m + rx) * d..][..d]);
             }
         });
         x
@@ -428,20 +422,40 @@ impl MuseVisionEncoder {
     }
 
     fn rope(&self, x: &mut [f32], tab: &[(f32, f32)]) {
-        let d = self.n_embd;
-        let hd = d / self.n_head;
-        let per_tok = hd / 2;
-        x.par_chunks_mut(d).enumerate().for_each(|(t, row)| {
-            let cs = &tab[t * per_tok..(t + 1) * per_tok];
-            for hv in row.chunks_mut(hd) {
-                for (j, &(c, s)) in cs.iter().enumerate() {
-                    let (x0, x1) = (hv[2 * j], hv[2 * j + 1]);
-                    hv[2 * j] = x0 * c - x1 * s;
-                    hv[2 * j + 1] = x0 * s + x1 * c;
-                }
-            }
-        });
+        rope_pairs(x, self.n_embd, self.n_embd / self.n_head, tab);
     }
+}
+
+/// Rotates the adjacent pairs of every head in rows `d` wide; `tab` has `hd / 2` (cos, sin) per row.
+pub(crate) fn rope_pairs(x: &mut [f32], d: usize, hd: usize, tab: &[(f32, f32)]) {
+    let per_tok = hd / 2;
+    x.par_chunks_mut(d).enumerate().for_each(|(t, row)| {
+        let cs = &tab[t * per_tok..(t + 1) * per_tok];
+        for hv in row.chunks_mut(hd) {
+            for (j, &(c, s)) in cs.iter().enumerate() {
+                let (x0, x1) = (hv[2 * j], hv[2 * j + 1]);
+                hv[2 * j] = x0 * c - x1 * s;
+                hv[2 * j + 1] = x0 * s + x1 * c;
+            }
+        }
+    });
+}
+
+/// `m` x `m` pixel shuffle of patch rows `d` wide (raster order, `gw` per line), channel-major: `[n_out][d * m * m]`.
+pub(crate) fn pixel_shuffle(hid: &[f32], gw: usize, d: usize, m: usize) -> Vec<f32> {
+    let ow = gw / m;
+    let mut x = vec![0f32; hid.len()];
+    x.par_chunks_mut(d * m * m).enumerate().for_each(|(o, row)| {
+        let (oy, ox) = (o / ow, o % ow);
+        for s in 0..m * m {
+            let (ry, rx) = (s / m, s % m);
+            let src = &hid[((oy * m + ry) * gw + ox * m + rx) * d..][..d];
+            for (c, &v) in src.iter().enumerate() {
+                row[c * m * m + s] = v;
+            }
+        }
+    });
+    x
 }
 
 /// `x[t][i] *= s[i]`.

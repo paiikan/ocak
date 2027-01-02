@@ -1,8 +1,19 @@
 //! `cargo run --release -p ocak-engine --example vision_debug -- <mmproj.gguf> <white|gray|black|cb|rainbow> <edge> [dump.bin]`
-//! Runs the CPU Qwen3-VL encoder on the same synthetic raw images as llama.cpp's `llama-mtmd-debug -p encode`
-//! (`OCAK_BACKEND=vk`: the Vulkan encoder) and prints the output shape, first values and a checksum. `dump.bin` receives all embeddings as f32
+//! or, for a binary PPM picture through the encoder's own preprocessing, `<mmproj.gguf> <picture.ppm> <max_tokens> [dump.bin]`.
+//! Runs the CPU encoder on the same synthetic raw images as llama.cpp's `llama-mtmd-debug -p encode`
+//! (`OCAK_BACKEND=vk`: the Vulkan Qwen3-VL encoder) and prints the output shape, first values and a checksum. `dump.bin` receives all embeddings as f32
 //! (`main` then each DeepStack tap, token-major).
-use ocak_engine::vision::Qwen3VlEncoder;
+use ocak_engine::vision::VisionEncoder;
+
+/// Width, height and RGB bytes of a binary PPM file with a plain three-line header.
+fn read_ppm(path: &str) -> (usize, usize, Vec<u8>) {
+    let d = std::fs::read(path).expect("read picture");
+    let head: Vec<&[u8]> = d.splitn(4, |&b| b == b'\n').collect();
+    let size = String::from_utf8_lossy(head[1]);
+    let (w, h) = size.split_once(' ').expect("PPM size");
+    assert!(head[0] == b"P6" && head[2] == b"255", "not an 8-bit P6 file");
+    (w.parse().unwrap(), h.parse().unwrap(), head[3].to_vec())
+}
 
 fn image(kind: &str, n: usize) -> Vec<f32> {
     let mut chw = vec![0f32; 3 * n * n];
@@ -67,14 +78,23 @@ fn vk_encode(_: &str, _: &[f32], _: usize, _: std::time::Instant) -> ocak_engine
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let n: usize = a[3].parse().unwrap();
-    let img = image(&a[2], n);
     let t0 = std::time::Instant::now();
-    let out = if std::env::var("OCAK_BACKEND").as_deref() == Ok("vk") {
-        vk_encode(&a[1], &img, n, t0)
+    let gpu = std::env::var("OCAK_BACKEND").as_deref() == Ok("vk");
+    let out = if a[2].ends_with(".ppm") {
+        let (w, h, rgb) = read_ppm(&a[2]);
+        let enc = VisionEncoder::load(&a[1], gpu).expect("load mmproj");
+        let (chw, h2, w2) = enc.preprocess(&rgb, w, h, n).expect("preprocess");
+        eprintln!("{w}x{h} resized to {w2}x{h2}");
+        let t1 = std::time::Instant::now();
+        let out = enc.encode(&chw, h2, w2).expect("encode");
+        eprintln!("encode alone {:.2}s ({})", t1.elapsed().as_secs_f32(), enc.backend_name());
+        out
+    } else if gpu {
+        vk_encode(&a[1], &image(&a[2], n), n, t0)
     } else {
-        Qwen3VlEncoder::load(&a[1])
+        VisionEncoder::load(&a[1], false)
             .expect("load mmproj")
-            .encode(&img, n, n)
+            .encode(&image(&a[2], n), n, n)
             .expect("encode")
     };
     eprintln!(
